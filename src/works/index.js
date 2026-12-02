@@ -6,8 +6,6 @@ import { getAttendanceRanking, getDispatchRanking } from './expense/expenseAPI';
 import { checkAdminRole } from './admin/adminAPI';
 import { waitForExtensionLogin, decodeUserId } from '../common/extensionLogin';
 
-const NEW_GAME_RELEASE_URL = 'https://socra710.github.io/code-idle-releases/';
-
 // 날짜 기반 배지 표시 체크 함수 (한 달 이내인지 확인)
 const isWithinOneMonth = (dateString) => {
   if (!dateString) return false;
