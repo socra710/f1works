@@ -26,6 +26,12 @@ import {
   getMonthlyByCategoryData,
   getCategoryMonthlyTotals,
 } from './utils/dataCalculations';
+import {
+  calculateSummaryStatistics,
+  applySummaryPercentages,
+  formatVariation,
+  isMonthInProgress,
+} from './utils/summaryStatistics';
 
 /**
  * 경비 청구 집계 페이지
@@ -397,6 +403,20 @@ export default function ExpenseSummary() {
         }
       }
 
+      const { categoryTotals, monthlyGrandTotal } =
+        getCategoryMonthlyTotals(transformedData);
+      const summary = calculateSummaryStatistics({
+        year,
+        monthlyGrandTotal,
+        monthlyMealTotal:
+          categoryTotals['식비']?.monthly || {},
+        monthlyWorkStats: workStatsMap,
+        monthsWithData: new Set(
+          transformedData.map((item) => Number(item.monthYm?.split('-')[1])),
+        ),
+      });
+      workStatsMap = applySummaryPercentages(workStatsMap, summary);
+
       setMonthlyWorkStats(workStatsMap);
 
       // AI 호출에 사용할 데이터 저장 (클릭 시 요청)
@@ -737,6 +757,40 @@ export default function ExpenseSummary() {
                             getMonthlyByCategoryData(closingData);
                           const { categoryTotals, monthlyGrandTotal } =
                             getCategoryMonthlyTotals(closingData);
+                          const now = new Date();
+                          const summaryStatistics = calculateSummaryStatistics({
+                            year,
+                            now,
+                            monthlyGrandTotal,
+                            monthlyMealTotal: categoryTotals['식비']?.monthly || {},
+                            monthlyWorkStats,
+                            monthsWithData: new Set(
+                              closingData.map((item) =>
+                                Number(item.monthYm?.split('-')[1]),
+                              ),
+                            ),
+                          });
+                          const variationCell = (value, month) => {
+                            const text = isMonthInProgress(year, month, now)
+                              ? '집계중'
+                              : formatVariation(value);
+                            return (
+                              <td
+                                key={month}
+                                className="monthly-amount"
+                                style={{
+                                  textAlign: 'center',
+                                  color: text.startsWith('▲')
+                                    ? 'red'
+                                    : text.startsWith('▼')
+                                      ? 'blue'
+                                      : 'inherit',
+                                }}
+                              >
+                                {text}
+                              </td>
+                            );
+                          };
 
                           // 각 카테고리별 처리
                           Object.entries(categories)
@@ -1453,9 +1507,11 @@ export default function ExpenseSummary() {
                                     className="monthly-amount"
                                     style={{ textAlign: 'center' }}
                                   >
-                                    {monthlyWorkStats[month]?.totalWorkdays ||
-                                      monthlyWorkStats[month]?.workdays ||
-                                      '-'}
+                                    {Number(year) * 12 + month - 1 >=
+                                    now.getFullYear() * 12 + now.getMonth()
+                                      ? '-'
+                                      : monthlyWorkStats[month]?.totalWorkdays ||
+                                        '-'}
                                   </td>
                                 ),
                               )}
@@ -1466,24 +1522,7 @@ export default function ExpenseSummary() {
                                   fontWeight: 'bold',
                                 }}
                               >
-                                {(() => {
-                                  const workdays = [
-                                    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-                                  ]
-                                    .map(
-                                      (m) =>
-                                        monthlyWorkStats[m]?.totalWorkdays ||
-                                        monthlyWorkStats[m]?.workdays ||
-                                        0,
-                                    )
-                                    .filter((w) => w && w !== 0);
-                                  return workdays.length > 0
-                                    ? Math.round(
-                                        workdays.reduce((a, b) => a + b, 0) /
-                                          workdays.length,
-                                      )
-                                    : '-';
-                                })()}
+                                {summaryStatistics.workdaysAverage ?? '-'}
                               </td>
                             </tr>,
                           );
@@ -1510,111 +1549,23 @@ export default function ExpenseSummary() {
                                     marginTop: '2px',
                                   }}
                                 >
-                                  해당년도 평균 기준, 일평균
+                                  당월·전월 제외, 일평균 기준
                                 </div>
                               </td>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
-                                (month) => {
-                                  const percentage =
-                                    monthlyWorkStats[month]?.expensePercentage;
-                                  const percentageNum = percentage
-                                    ? parseInt(percentage.toString())
-                                    : 0;
-                                  let displayText = '-';
-                                  let textColor = 'inherit';
-                                  if (percentageNum > 0) {
-                                    if (percentageNum > 100) {
-                                      const diff = percentageNum - 100;
-                                      displayText = `▲ ${diff}%`;
-                                      textColor = 'red';
-                                    } else if (percentageNum < 100) {
-                                      const diff = 100 - percentageNum;
-                                      displayText = `▼ ${diff}%`;
-                                      textColor = 'blue';
-                                    } else {
-                                      displayText = '100%';
-                                      textColor = 'inherit';
-                                    }
-                                  }
-                                  return (
-                                    <td
-                                      key={month}
-                                      className="monthly-amount"
-                                      style={{
-                                        textAlign: 'center',
-                                        color: textColor,
-                                      }}
-                                    >
-                                      {displayText}
-                                    </td>
-                                  );
-                                },
+                                (month) =>
+                                  variationCell(
+                                    summaryStatistics.expenseVariations[month],
+                                    month,
+                                  ),
                               )}
                               <td
                                 className="category-total-amount"
                                 style={{ textAlign: 'center' }}
                               >
-                                {(() => {
-                                  // 선택한 년도가 현재 년도면 전월까지, 과거 년도면 전체 12개월
-                                  const currentYear = new Date().getFullYear();
-                                  const currentMonth =
-                                    new Date().getMonth() + 1;
-                                  const maxMonth =
-                                    parseInt(year) === currentYear
-                                      ? Math.min(currentMonth - 1, 12)
-                                      : 12;
-                                  const months = Array.from(
-                                    { length: maxMonth },
-                                    (_, i) => i + 1,
-                                  );
-                                  const percentages = months
-                                    .map((m) => {
-                                      const p =
-                                        monthlyWorkStats[m]?.expensePercentage;
-                                      if (!p) return 0;
-                                      // 백분율 문자열에서 숫자 추출
-                                      const num = parseInt(p.toString());
-                                      return num || 0;
-                                    })
-                                    .filter((p) => p && p !== 0);
-                                  const avgPercentage =
-                                    percentages.length > 0
-                                      ? Math.round(
-                                          percentages.reduce(
-                                            (a, b) => a + b,
-                                            0,
-                                          ) / percentages.length,
-                                        )
-                                      : 0;
-
-                                  let displayText = '-';
-                                  let textColor = 'inherit';
-                                  if (avgPercentage > 0) {
-                                    if (avgPercentage > 100) {
-                                      const diff = avgPercentage - 100;
-                                      displayText = `▲ ${diff}%`;
-                                      textColor = 'red';
-                                    } else if (avgPercentage < 100) {
-                                      const diff = 100 - avgPercentage;
-                                      displayText = `▼ ${diff}%`;
-                                      textColor = 'blue';
-                                    } else {
-                                      displayText = '100%';
-                                      textColor = 'inherit';
-                                    }
-                                  }
-
-                                  return (
-                                    <span
-                                      style={{
-                                        fontWeight: 'bold',
-                                        color: textColor,
-                                      }}
-                                    >
-                                      {displayText}
-                                    </span>
-                                  );
-                                })()}
+                                {formatVariation(
+                                  summaryStatistics.expenseBase > 0 ? 0 : null,
+                                )}
                               </td>
                             </tr>,
                           );
@@ -1629,107 +1580,19 @@ export default function ExpenseSummary() {
                             >
                               <td className="category">총식사비</td>
                               {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
-                                (month) => {
-                                  const percentage =
-                                    monthlyWorkStats[month]?.mealPercentage;
-                                  const percentageNum = percentage
-                                    ? parseInt(percentage.toString())
-                                    : 0;
-                                  let displayText = '-';
-                                  let textColor = 'inherit';
-                                  if (percentageNum > 0) {
-                                    if (percentageNum > 100) {
-                                      const diff = percentageNum - 100;
-                                      displayText = `▲ ${diff}%`;
-                                      textColor = 'red';
-                                    } else if (percentageNum < 100) {
-                                      const diff = 100 - percentageNum;
-                                      displayText = `▼ ${diff}%`;
-                                      textColor = 'blue';
-                                    } else {
-                                      displayText = '100%';
-                                      textColor = 'inherit';
-                                    }
-                                  }
-                                  return (
-                                    <td
-                                      key={month}
-                                      className="monthly-amount"
-                                      style={{
-                                        textAlign: 'center',
-                                        color: textColor,
-                                      }}
-                                    >
-                                      {displayText}
-                                    </td>
-                                  );
-                                },
+                                (month) =>
+                                  variationCell(
+                                    summaryStatistics.mealVariations[month],
+                                    month,
+                                  ),
                               )}
                               <td
                                 className="category-total-amount"
                                 style={{ textAlign: 'center' }}
                               >
-                                {(() => {
-                                  // 선택한 년도가 현재 년도면 전월까지, 과거 년도면 전체 12개월
-                                  const currentYear = new Date().getFullYear();
-                                  const currentMonth =
-                                    new Date().getMonth() + 1;
-                                  const maxMonth =
-                                    parseInt(year) === currentYear
-                                      ? Math.min(currentMonth - 1, 12)
-                                      : 12;
-                                  const months = Array.from(
-                                    { length: maxMonth },
-                                    (_, i) => i + 1,
-                                  );
-                                  const percentages = months
-                                    .map((m) => {
-                                      const p =
-                                        monthlyWorkStats[m]?.mealPercentage;
-                                      if (!p) return 0;
-                                      // 백분율 문자열에서 숫자 추출
-                                      const num = parseInt(p.toString());
-                                      return num || 0;
-                                    })
-                                    .filter((p) => p && p !== 0);
-                                  const avgPercentage =
-                                    percentages.length > 0
-                                      ? Math.round(
-                                          percentages.reduce(
-                                            (a, b) => a + b,
-                                            0,
-                                          ) / percentages.length,
-                                        )
-                                      : 0;
-
-                                  let displayText = '-';
-                                  let textColor = 'inherit';
-                                  if (avgPercentage > 0) {
-                                    if (avgPercentage > 100) {
-                                      const diff = avgPercentage - 100;
-                                      displayText = `▲ ${diff}%`;
-                                      textColor = 'red';
-                                    } else if (avgPercentage < 100) {
-                                      const diff = 100 - avgPercentage;
-                                      displayText = `▼ ${diff}%`;
-                                      textColor = 'blue';
-                                    } else {
-                                      displayText = '100%';
-                                      textColor = 'inherit';
-                                    }
-                                  }
-
-                                  return (
-                                    <span
-                                      style={{
-                                        fontWeight: 'bold',
-                                        color: textColor,
-                                      }}
-                                    >
-                                      {displayText}
-                                    </span>
-                                  );
-                                })()}
+                                {formatVariation(
+                                  summaryStatistics.mealBase > 0 ? 0 : null,
+                                )}
                               </td>
                             </tr>,
                           );
